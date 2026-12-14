@@ -91,6 +91,11 @@ private:
     // of the true hw version.
     int hwRevision_;
 
+    // Resonator type (SHIFT + FEEDBACK knob) and filter family (MOD layer +
+    // tap RECORD) feedback.
+    bool lastResonatorModal_, lastFilterFormant_, filterFamilyTapPending_;
+    int blocksSinceFamilyTap_;
+
     bool wasCvMap_, recordAndRandomPressed_, recordPressed_, fadeOutOutput_,
         fadeInOutput_, parameterChangedSinceLastSave_, saving_, saveFlag_,
         undoRedo_, doRandomSlew_;
@@ -185,6 +190,12 @@ public:
         patchCtrls_->filterPosition = 0.f;
         patchCtrls_->modType = 0.f;
         patchCtrls_->resonatorDissonance = 0.f;
+        patchCtrls_->resonatorType = 0.f;
+        patchCtrls_->filterFamily = 0.f;
+        lastResonatorModal_ = false;
+        lastFilterFormant_ = false;
+        filterFamilyTapPending_ = false;
+        blocksSinceFamilyTap_ = 0;
         patchCtrls_->echoFilter = 0.55f; // Center is not 0.5
         patchCtrls_->ambienceAutoPan = 0.f;
 
@@ -265,7 +276,7 @@ public:
             &patchCtrls_->resonatorTuneCvAmount, 0.005f);
         knobs_[PARAM_KNOB_RESONATOR_FEEDBACK] =
             KnobController::create(patchState_, &patchCtrls_->resonatorFeedback,
-                NULL, &patchCtrls_->resonatorFeedbackModAmount,
+                &patchCtrls_->resonatorType, &patchCtrls_->resonatorFeedbackModAmount,
                 &patchCtrls_->resonatorFeedbackCvAmount);
 
         knobs_[PARAM_KNOB_ECHO_DENSITY] =
@@ -543,6 +554,12 @@ public:
             knobs_[PARAM_KNOB_OSC_PITCH]->SetValue(cfg[7] / 8192.f, LockableParamName::PARAM_LOCKABLE_ALT); // Octave
             knobs_[PARAM_KNOB_OSC_DETUNE]->SetValue(cfg[8] / 8192.f, LockableParamName::PARAM_LOCKABLE_ALT); // Unison
             knobs_[PARAM_KNOB_RESONATOR_TUNE]->SetValue(cfg[9] / 8192.f, LockableParamName::PARAM_LOCKABLE_ALT); // Reso dissonance
+            // Added with the formant filter / modal resonator. Settings saved
+            // by older versions have zeros here, i.e. comb resonator and SVF.
+            knobs_[PARAM_KNOB_RESONATOR_FEEDBACK]->SetValue(cfg[10] / 8192.f, LockableParamName::PARAM_LOCKABLE_ALT); // Resonator type
+            patchCtrls_->filterFamily = cfg[11] > 2048 ? 1.f : 0.f; // Filter family
+            lastResonatorModal_ = patchCtrls_->resonatorType >= 0.5f;
+            lastFilterFormant_ = patchCtrls_->filterFamily > 0.5f;
         }
         Resource::destroy(resource);
     }
@@ -648,6 +665,9 @@ public:
             values[7] = octave_;
             values[8] = unison_;
             values[9] = patchCtrls_->resonatorDissonance;
+            // Keep below 1 so the value fits in the signed 14-bit message.
+            values[10] = Min(patchCtrls_->resonatorType, 0.999f);
+            values[11] = patchCtrls_->filterFamily > 0.5f ? 0.5f : 0.f;
             break;
         case FUNC_MODE_MOD:
             values[0] = patchCtrls_->ambienceDecayModAmount;
@@ -848,6 +868,18 @@ public:
             leds_[LED_ARROW_LEFT]->Blink(2);
             leds_[LED_ARROW_RIGHT]->Blink(2, false, false);
         }
+
+        // Type / family switches: the left arrow blinks for the original
+        // block (comb resonator, SVF filter), the right one for the new one
+        // (modal resonator, formant filter).
+        bool resonatorModal = patchCtrls_->resonatorType >= 0.5f;
+        bool filterFormant = patchCtrls_->filterFamily > 0.5f;
+        if (resonatorModal != lastResonatorModal_ || filterFormant != lastFilterFormant_) {
+            bool right = resonatorModal != lastResonatorModal_ ? resonatorModal : filterFormant;
+            lastResonatorModal_ = resonatorModal;
+            lastFilterFormant_ = filterFormant;
+            leds_[right ? LED_ARROW_RIGHT : LED_ARROW_LEFT]->Blink(3);
+        }
     }
 
     void HandleCatchUp() {
@@ -1026,6 +1058,19 @@ public:
 
         default:
             if (recordButton_->IsPressed() || randomButton_->IsPressed()) {
+                // In the MOD layer a short RECORD tap toggles the filter
+                // family, acted on at release. Pressing RANDOM as well, or
+                // holding on towards the parameter reset, cancels it.
+                if (FuncMode::FUNC_MODE_MOD == patchState_->funcMode &&
+                    recordButton_->IsPressed() && !randomButton_->IsPressed() &&
+                    samplesSinceRecordOrRandomPressed_ == 0) {
+                    filterFamilyTapPending_ = true;
+                    blocksSinceFamilyTap_ = 0;
+                }
+                if (filterFamilyTapPending_ && (randomButton_->IsPressed() ||
+                    recordAndRandomPressed_ || ++blocksSinceFamilyTap_ > kFamilyTapLimit)) {
+                    filterFamilyTapPending_ = false;
+                }
                 if (samplesSinceRecordOrRandomPressed_ < kResetLimit) {
                     samplesSinceRecordOrRandomPressed_++;
                 }
@@ -1056,6 +1101,11 @@ public:
                 }
             }
             else {
+                if (filterFamilyTapPending_ && !recordAndRandomPressed_ &&
+                    FuncMode::FUNC_MODE_MOD == patchState_->funcMode) {
+                    patchCtrls_->filterFamily = patchCtrls_->filterFamily > 0.5f ? 0.f : 1.f;
+                }
+                filterFamilyTapPending_ = false;
                 samplesSinceRecordOrRandomPressed_ = 0;
                 recordAndRandomPressed_ = false;
                 recordAndRandomTrigger_.Process(0);

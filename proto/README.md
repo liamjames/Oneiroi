@@ -2,7 +2,10 @@
 
 Offline prototypes for swappable filter families and resonator types, plus the
 renderer used to compare them with the current blocks. Nothing here is included
-by `Oneiroi.h` yet.
+by `Oneiroi.h`: the two options that were picked (formant filter, modal
+resonator) now live in `Filter.h` and `Resonator.h`. The renderer drives those
+with `family=0|1` (SVF / formant) and `rtype=0|1` (comb / modal); both accept
+automation like `family=0:0:1:1:0:0` to test switching mid-render.
 
 - `FilterAlt.h`: `LadderFilter` (4-pole ZDF ladder, LP24/LP12/BP/HP24),
   `FormantFilter` (vowel morph), `SvfExtra` (SVF notch and peak).

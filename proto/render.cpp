@@ -46,13 +46,16 @@ int main(int argc, char** argv){
   std::vector<float> inbuf; { float tmp[4096]; size_t n; while ((n = fread(tmp, 4, 4096, f)) > 0) inbuf.insert(inbuf.end(), tmp, tmp + n); } fclose(f);
   size_t frames = inbuf.size() / 2;
 
-  PatchCtrls c; memset(&c, 0, sizeof(c)); PatchCvs v; memset(&v, 0, sizeof(v)); PatchState s; memset(&s, 0, sizeof(s));
+  PatchCtrls c; memset(&c, 0, sizeof(c));
+  c.filterFamily = atof(get("family", "0").c_str()) > 0.5f; c.resonatorType = atof(get("rtype", "0").c_str()); PatchCvs v; memset(&v, 0, sizeof(v)); PatchState s; memset(&s, 0, sizeof(s));
   s.sampleRate = 48000; s.blockRate = 1500; s.blockSize = 32; s.startupPhase = STARTUP_DONE;
   s.tempo = TapTempo::create(s.blockRate, kLooperChannelBufferLength); s.tempo->setFrequency(kInternalClockFreq);
   s.clockSamples = s.tempo->getPeriodInSamples(); s.clockSource = CLOCK_SOURCE_INTERNAL;
 
   std::string ft = get("filter", "none"), rt = get("reso", "none");
   Auto cut(get("cut", "0.5")), res(get("res", "0.3")), tune(get("tune", "0.5")), fb(get("fb", "0.5"));
+  // Integrated firmware switches: family=0 SVF / 1 formant, rtype=0 comb / 1 modal (automatable).
+  Auto family(get("family", "0")), rtype(get("rtype", "0"));
   c.filterMode = atof(get("fmode", "0").c_str());
   c.filterVol = atof(get("fvol", "1").c_str());
   c.resonatorVol = atof(get("rvol", "1").c_str());
@@ -82,6 +85,7 @@ int main(int argc, char** argv){
     float t = (float)blk / blocks;
     c.filterCutoff = cut.at(t); c.filterResonance = res.at(t);
     c.resonatorTune = tune.at(t); c.resonatorFeedback = fb.at(t);
+    c.filterFamily = family.at(t) > 0.5f ? 1.f : 0.f; c.resonatorType = rtype.at(t);
     for (int ch = 0; ch < 2; ch++) for (int i = 0; i < 32; i++) b->getSamples(ch)[i] = inbuf[(blk * 32 + i) * 2 + ch] * kSourcesMakeupGain;
     auto t0 = std::chrono::steady_clock::now();
     if (svf) svf->process(*b, *b); else if (fa) fa->process(*b, *b);
