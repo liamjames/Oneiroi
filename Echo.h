@@ -17,6 +17,11 @@ enum EchoTap
     TAP_RIGHT_B,
 };
 
+// One delay line per channel. Both taps of a channel are written with the
+// same signal, so they read from the same line (saves 2 x 192,000 floats).
+constexpr int kEchoLines = 2;
+const int kTapLine[kEchoTaps] = { LEFT_CHANNEL, LEFT_CHANNEL, RIGHT_CHANNEL, RIGHT_CHANNEL };
+
 class Echo
 {
 private:
@@ -24,7 +29,7 @@ private:
     PatchCvs* patchCvs_;
     PatchState* patchState_;
 
-    DelayLine* lines_[kEchoTaps];
+    DelayLine* lines_[kEchoLines];
     DjFilter* filter_;
     EnvFollower* ef_[2];
     Compressor* comp_[2];
@@ -148,9 +153,12 @@ public:
         patchCvs_ = patchCvs;
         patchState_ = patchState;
 
-        for (size_t i = 0; i < kEchoTaps; i++)
+        for (size_t i = 0; i < kEchoLines; i++)
         {
             lines_[i] = DelayLine::create(kEchoMaxLengthSamples);
+        }
+        for (size_t i = 0; i < kEchoTaps; i++)
+        {
             tapsTimes_[i] = kEchoMaxLengthSamples - 1;
             SetMaxTapTime(i, tapsTimes_[i] * kEchoTapsRatios[i]);
             levels_[i] = 0;
@@ -178,7 +186,7 @@ public:
     }
     ~Echo()
     {
-        for (size_t i = 0; i < kEchoTaps; i++)
+        for (size_t i = 0; i < kEchoLines; i++)
         {
             DelayLine::destroy(lines_[i]);
         }
@@ -233,20 +241,20 @@ public:
             // internal (for pitch shifting effect).
             if (externalClock_)
             {
-                outs_[TAP_LEFT_A] = lines_[TAP_LEFT_A]->read(tapsTimes_[TAP_LEFT_A], newTapsTimes_[TAP_LEFT_A], x); // A
-                outs_[TAP_LEFT_B] = lines_[TAP_LEFT_B]->read(tapsTimes_[TAP_LEFT_B], newTapsTimes_[TAP_LEFT_B], x); // B
-                outs_[TAP_RIGHT_A] = lines_[TAP_RIGHT_A]->read(tapsTimes_[TAP_RIGHT_A], newTapsTimes_[TAP_RIGHT_A], x); // A
-                outs_[TAP_RIGHT_B] = lines_[TAP_RIGHT_B]->read(tapsTimes_[TAP_RIGHT_B], newTapsTimes_[TAP_RIGHT_B], x); // B
+                outs_[TAP_LEFT_A] = lines_[kTapLine[TAP_LEFT_A]]->read(tapsTimes_[TAP_LEFT_A], newTapsTimes_[TAP_LEFT_A], x); // A
+                outs_[TAP_LEFT_B] = lines_[kTapLine[TAP_LEFT_B]]->read(tapsTimes_[TAP_LEFT_B], newTapsTimes_[TAP_LEFT_B], x); // B
+                outs_[TAP_RIGHT_A] = lines_[kTapLine[TAP_RIGHT_A]]->read(tapsTimes_[TAP_RIGHT_A], newTapsTimes_[TAP_RIGHT_A], x); // A
+                outs_[TAP_RIGHT_B] = lines_[kTapLine[TAP_RIGHT_B]]->read(tapsTimes_[TAP_RIGHT_B], newTapsTimes_[TAP_RIGHT_B], x); // B
 
                 x += xi_;
             }
             else
             {
                 SetDensity(d);
-                outs_[TAP_LEFT_A] = lines_[TAP_LEFT_A]->read(newTapsTimes_[TAP_LEFT_A]); // A
-                outs_[TAP_LEFT_B] = lines_[TAP_LEFT_B]->read(newTapsTimes_[TAP_LEFT_B]); // B
-                outs_[TAP_RIGHT_A] = lines_[TAP_RIGHT_A]->read(newTapsTimes_[TAP_RIGHT_A]); // A
-                outs_[TAP_RIGHT_B] = lines_[TAP_RIGHT_B]->read(newTapsTimes_[TAP_RIGHT_B]); // B
+                outs_[TAP_LEFT_A] = lines_[kTapLine[TAP_LEFT_A]]->read(newTapsTimes_[TAP_LEFT_A]); // A
+                outs_[TAP_LEFT_B] = lines_[kTapLine[TAP_LEFT_B]]->read(newTapsTimes_[TAP_LEFT_B]); // B
+                outs_[TAP_RIGHT_A] = lines_[kTapLine[TAP_RIGHT_A]]->read(newTapsTimes_[TAP_RIGHT_A]); // A
+                outs_[TAP_RIGHT_B] = lines_[kTapLine[TAP_RIGHT_B]]->read(newTapsTimes_[TAP_RIGHT_B]); // B
             }
 
             float leftFb = HardClip(outs_[TAP_LEFT_A] * levels_[TAP_LEFT_A] + outs_[TAP_RIGHT_A] * levels_[TAP_RIGHT_A]);
@@ -269,10 +277,8 @@ public:
             leftFb += leftFilter;
             rightFb += rightFilter;
 
-            lines_[TAP_LEFT_A]->write(leftFb);
-            lines_[TAP_LEFT_B]->write(leftFb);
-            lines_[TAP_RIGHT_A]->write(rightFb);
-            lines_[TAP_RIGHT_B]->write(rightFb);
+            lines_[LEFT_CHANNEL]->write(leftFb);
+            lines_[RIGHT_CHANNEL]->write(rightFb);
 
             float left = Mix2(outs_[TAP_LEFT_A], outs_[TAP_LEFT_B]);
             float right = Mix2(outs_[TAP_RIGHT_A], outs_[TAP_RIGHT_B]);
