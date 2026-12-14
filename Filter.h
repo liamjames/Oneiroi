@@ -174,6 +174,94 @@ public:
     }
 };
 
+/**
+ * Three parallel bandpass SVFs per channel that morph through the vowels
+ * U, O, A, E, I. The CUTOFF knob is the vowel position, RESONANCE is the Q and
+ * the filter mode knob (SHIFT + CUTOFF) shifts the formants (small, normal,
+ * large, huge).
+ */
+class FormantBank
+{
+private:
+    StateVariableFilter* bp_[2][3];
+    float gain_;
+
+public:
+    FormantBank(float sampleRate)
+    {
+        for (size_t ch = 0; ch < 2; ch++)
+        {
+            for (size_t f = 0; f < 3; f++)
+            {
+                bp_[ch][f] = StateVariableFilter::create(sampleRate);
+            }
+        }
+        gain_ = 1.f;
+    }
+    ~FormantBank()
+    {
+        for (size_t ch = 0; ch < 2; ch++)
+        {
+            for (size_t f = 0; f < 3; f++)
+            {
+                StateVariableFilter::destroy(bp_[ch][f]);
+            }
+        }
+    }
+
+    static FormantBank* create(float sampleRate)
+    {
+        return new FormantBank(sampleRate);
+    }
+
+    static void destroy(FormantBank* obj)
+    {
+        delete obj;
+    }
+
+    /**
+     * @param position 0..1, dark (U) to bright (I)
+     * @param reso 0..1
+     * @param mode 0..3, formant shift
+     */
+    void Set(float position, float reso, int mode)
+    {
+        // Adult formants (Hz), ordered dark -> bright.
+        static const float vowels[5][3] = {
+            { 300.f, 870.f, 2240.f },  // U
+            { 570.f, 840.f, 2410.f },  // O
+            { 730.f, 1090.f, 2440.f }, // A
+            { 530.f, 1840.f, 2480.f }, // E
+            { 270.f, 2290.f, 3010.f }, // I
+        };
+        static const float shift[4] = { 0.7f, 1.f, 1.35f, 1.8f };
+
+        float pos = Clamp(position) * 4.f;
+        int a = Min((int)pos, 3);
+        float frac = pos - a;
+        float q = MapExpo(reso, 0.f, 1.f, 2.5f, 30.f);
+        for (size_t f = 0; f < 3; f++)
+        {
+            float hz = (vowels[a][f] + (vowels[a + 1][f] - vowels[a][f]) * frac) * shift[mode];
+            // Slight L/R spread on the upper formants for width.
+            float spread = 1.f + 0.015f * f;
+            bp_[LEFT_CHANNEL][f]->setBandPass(Clamp(hz / spread, 50.f, 18000.f), q);
+            bp_[RIGHT_CHANNEL][f]->setBandPass(Clamp(hz * spread, 50.f, 18000.f), q);
+        }
+        // BP peak gain is ~q; partial normalisation keeps high Q a bit hotter.
+        gain_ = 2.2f * Power(q, -0.6f);
+    }
+
+    float Process(float in, int channel)
+    {
+        float y = bp_[channel][0]->process(in) +
+            bp_[channel][1]->process(in) * 0.7f +
+            bp_[channel][2]->process(in) * 0.45f;
+
+        return SoftClip(y * gain_);
+    }
+};
+
 class Filter
 {
 private:
@@ -182,6 +270,8 @@ private:
     PatchState* patchState_;
     StateVariableFilter* filters_[2];
     CombFilter* combs_[2];
+    FormantBank* formant_;
+    EnvFollower* formantEf_[2];
     ChaosNoise noise_;
     FilterMode mode_, lastMode_;
     DcBlockingFilter* dc_[2];
@@ -195,6 +285,7 @@ private:
     float dryWet_;
     float noiseLevel_;
     float feedback_;
+    float family_; // 0 = SVF family, 1 = formant; ramps when switching
 
     void SetMode(float value)
     {
@@ -295,7 +386,10 @@ public:
             combs_[i] = CombFilter::create(patchState_->sampleRate);
             dc_[i] = DcBlockingFilter::create();
             ef_[i] = EnvFollower::create();
+            formantEf_[i] = EnvFollower::create();
         }
+        formant_ = FormantBank::create(patchState_->sampleRate);
+        family_ = patchCtrls_->filterFamily > 0.5f ? 1.f : 0.f;
 
         mode_ = lastMode_ = FilterMode::LP;
         freq_ = 22000.f;
@@ -309,7 +403,9 @@ public:
             CombFilter::destroy(combs_[i]);
             DcBlockingFilter::destroy(dc_[i]);
             EnvFollower::destroy(ef_[i]);
+            EnvFollower::destroy(formantEf_[i]);
         }
+        FormantBank::destroy(formant_);
     }
 
     static Filter* create(PatchCtrls* patchCtrls, PatchCvs* patchCvs, PatchState* patchState)
@@ -348,6 +444,13 @@ public:
         float c = Modulate(patchCtrls_->filterCutoff, patchCtrls_->filterCutoffModAmount, patchState_->modValue, patchCtrls_->filterCutoffCvAmount, patchCvs_->filterCutoff, -1.f, 1.f, patchState_->modAttenuverters, patchState_->cvAttenuverters);
         SetFreq(c);
 
+        // Ramp towards the selected family so that switching doesn't click.
+        float familyTarget = patchCtrls_->filterFamily > 0.5f ? 1.f : 0.f;
+        if (family_ > 0.f || familyTarget > 0.f)
+        {
+            formant_->Set(c, resoValue_, (int)mode_);
+        }
+
         if (StartupPhase::STARTUP_DONE != patchState_->startupPhase)
         {
             return;
@@ -366,6 +469,13 @@ public:
             float lf = LinearCrossFade(lIn + n, ls, drive_);
             float rf = LinearCrossFade(rIn + n, rs, drive_);
 
+            if (family_ != familyTarget)
+            {
+                family_ = familyTarget > family_ ? Min(family_ + kFamilyFadeInc, 1.f) : Max(family_ - kFamilyFadeInc, 0.f);
+            }
+
+            // The SVF family keeps running while the formant is selected so
+            // that its comb delay lines never replay stale audio on return.
             float lo, ro;
             if (FilterMode::CF == mode_)
             {
@@ -380,6 +490,16 @@ public:
                 ro = filters_[RIGHT_CHANNEL]->process(rf) * filterGain_;
                 lo *= 1.f - ef_[LEFT_CHANNEL]->process(lo);
                 ro *= 1.f - ef_[RIGHT_CHANNEL]->process(ro);
+            }
+
+            if (family_ > 0.f)
+            {
+                float lv = formant_->Process(lIn, LEFT_CHANNEL);
+                float rv = formant_->Process(rIn, RIGHT_CHANNEL);
+                lv *= 1.f - formantEf_[LEFT_CHANNEL]->process(lv);
+                rv *= 1.f - formantEf_[RIGHT_CHANNEL]->process(rv);
+                lo = LinearCrossFade(lo, lv * kFormantMakeupGain, family_);
+                ro = LinearCrossFade(ro, rv * kFormantMakeupGain, family_);
             }
 
             leftOut[i] = CheapEqualPowerCrossFade(lIn, lo * kFilterMakeupGain, patchCtrls_->filterVol);

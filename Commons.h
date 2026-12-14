@@ -139,6 +139,12 @@ constexpr float kResoGainMin = 0.5f;
 constexpr float kResoGainMax = 1.2f;
 constexpr float kResoMakeupGain = 1.2f;
 constexpr int32_t kResoBufferSize = 2400;
+
+// Live switching between filter families / resonator types.
+constexpr float kFamilyFadeInc = 1.f / 480.f; // 10 ms crossfade at 48 kHz
+constexpr float kFormantMakeupGain = 0.4f;
+constexpr int kModalModes = 12;
+constexpr int kFamilyTapLimit = 750; // Longest RECORD press (blocks) that counts as a filter family tap - 0.5s
 constexpr float kResoInfiniteFeedbackThreshold = 0.99f;
 constexpr float kResoInfiniteFeedbackLevel = 1.05f;
 
@@ -222,6 +228,7 @@ struct PatchCtrls
     float filterResonanceModAmount;
     float filterResonanceCvAmount;
     float filterPosition;
+    float filterFamily; // 0 = SVF (LP/BP/HP/comb), 1 = formant
 
     float resonatorVol;
     float resonatorTune;
@@ -231,6 +238,7 @@ struct PatchCtrls
     float resonatorFeedbackModAmount;
     float resonatorFeedbackCvAmount;
     float resonatorDissonance;
+    float resonatorType; // < 0.5 = comb (Karplus-Strong), >= 0.5 = modal
 
     float echoVol;
     float echoRepeats;

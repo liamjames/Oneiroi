@@ -29,6 +29,7 @@ public:
         filter_ = 0;
         detune_ = 0;
         infinite_ = false;
+        outs_[0] = outs_[1] = 0;
     }
     ~Pole()
     {
@@ -49,6 +50,16 @@ public:
     static void destroy(Pole* pole)
     {
         delete pole;
+    }
+
+    // Silence the loops (used before fading back in after a type switch).
+    void Clear()
+    {
+        for (size_t i = 0; i < 2; i++)
+        {
+            delays_[i]->clear();
+            outs_[i] = 0;
+        }
     }
 
     float GetSemiOffset()
@@ -166,6 +177,149 @@ private:
 };
 
 /**
+ * Modal resonator: 12 two-pole modes per channel. DISSONANCE morphs the
+ * partial ratios from harmonic, through a stiff string, to a free bar
+ * (marimba/bell-like). FEEDBACK sets the decay time. No delay memory.
+ */
+class ModalBank
+{
+private:
+    float a1_[2][kModalModes], a2_[2][kModalModes], g_[2][kModalModes];
+    float y1_[2][kModalModes], y2_[2][kModalModes];
+    float x1_[2], x2_[2];
+    float ratios_[2][kModalModes], weights_[2][kModalModes];
+    float sampleRate_, amp_, lastFreq_, lastFeedback_, lastDiss_;
+
+    static float Ratio(int n, float diss)
+    {
+        // n is 1-based. Free-free bar ratios.
+        static const float bar[kModalModes] = { 1.f, 2.756f, 5.404f, 8.933f, 13.344f, 18.64f, 24.81f, 31.87f, 39.81f, 48.6f, 58.3f, 68.9f };
+        float harm = (float)n;
+        float stiff = n * sqrtf(1.f + 0.012f * n * n) * 0.99405f; // / sqrt(1.012)
+        if (diss < 0.5f)
+        {
+            float t = diss * 2.f;
+            return expf(logf(harm) * (1.f - t) + logf(stiff) * t);
+        }
+        float t = (diss - 0.5f) * 2.f;
+
+        return expf(logf(stiff) * (1.f - t) + logf(bar[n - 1]) * t);
+    }
+
+public:
+    ModalBank(float sampleRate)
+    {
+        sampleRate_ = sampleRate;
+        amp_ = 0.2f;
+        memset(a1_, 0, sizeof(a1_));
+        memset(a2_, 0, sizeof(a2_));
+        memset(g_, 0, sizeof(g_));
+        Clear();
+
+        // Per-mode level: "pickup" position (different L/R for width) and a
+        // gentle roll-off towards the upper modes.
+        static const float pick[2] = { 0.13f, 0.29f };
+        for (size_t ch = 0; ch < 2; ch++)
+        {
+            for (int n = 1; n <= kModalModes; n++)
+            {
+                weights_[ch][n - 1] = (fabsf(sinf(M_PI * n * pick[ch])) * 0.8f + 0.2f) * powf((float)n, -0.6f);
+            }
+        }
+        lastFreq_ = lastFeedback_ = -1.f;
+        lastDiss_ = -1.f;
+    }
+    ~ModalBank() {}
+
+    static ModalBank* create(float sampleRate)
+    {
+        return new ModalBank(sampleRate);
+    }
+
+    static void destroy(ModalBank* obj)
+    {
+        delete obj;
+    }
+
+    void Clear()
+    {
+        memset(y1_, 0, sizeof(y1_));
+        memset(y2_, 0, sizeof(y2_));
+        memset(x1_, 0, sizeof(x1_));
+        memset(x2_, 0, sizeof(x2_));
+    }
+
+    /**
+     * @param freq Fundamental, Hz
+     * @param feedback 0..1
+     * @param diss 0..1
+     */
+    void Set(float freq, float feedback, float diss)
+    {
+        if (freq == lastFreq_ && feedback == lastFeedback_ && diss == lastDiss_)
+        {
+            return;
+        }
+        if (diss != lastDiss_)
+        {
+            for (int n = 1; n <= kModalModes; n++)
+            {
+                ratios_[0][n - 1] = Ratio(n, diss);
+                ratios_[1][n - 1] = ratios_[0][n - 1] * (1.f + 0.004f * diss * n);
+            }
+        }
+        lastFreq_ = freq;
+        lastFeedback_ = feedback;
+        lastDiss_ = diss;
+
+        // Decay: 80 ms .. 12 s, ~60 s in the "infinite" zone.
+        float t60 = feedback > kResoInfiniteFeedbackThreshold ? 60.f : 0.08f * Power(150.f, feedback);
+        float k = -6.9078f / (t60 * sampleRate_);
+        for (size_t ch = 0; ch < 2; ch++)
+        {
+            for (int m = 0; m < kModalModes; m++)
+            {
+                float f = freq * ratios_[ch][m];
+                if (f > 0.45f * sampleRate_)
+                {
+                    g_[ch][m] = 0;
+                    a1_[ch][m] = 0;
+                    a2_[ch][m] = 0;
+                    continue;
+                }
+                // Highs die faster. x is small, so a short series is exact
+                // enough for exp(x).
+                float x = k * (1.f + f * (1.f / 3000.f));
+                float r = 1.f + x * (1.f + x * (0.5f + x * (1.f / 6.f)));
+                float w = 2.f * M_PI * f / sampleRate_;
+                a1_[ch][m] = 2.f * r * cosf(w);
+                a2_[ch][m] = r * r;
+                // Constant output power for noise-like input, whatever the decay.
+                g_[ch][m] = sqrtf(1.f - r * r) * weights_[ch][m];
+            }
+        }
+        amp_ = Map(feedback, 0.f, 1.f, 0.2f, 0.1f);
+    }
+
+    float Process(float in, int ch)
+    {
+        float e = in - x2_[ch];
+        x2_[ch] = x1_[ch];
+        x1_[ch] = in;
+        float y = 0;
+        for (int m = 0; m < kModalModes; m++)
+        {
+            float v = g_[ch][m] * e + a1_[ch][m] * y1_[ch][m] - a2_[ch][m] * y2_[ch][m];
+            y2_[ch][m] = y1_[ch][m];
+            y1_[ch][m] = v;
+            y += v;
+        }
+
+        return HardClip(y * amp_, 2.f);
+    }
+};
+
+/**
  * @brief This is taken from my Reaktor ensemble Aerosynth.
  *        https://www.native-instruments.com/de/reaktor-community/reaktor-user-library/entry/show/3431/
  *
@@ -181,6 +335,9 @@ private:
     BiquadFilter *notches_[2];
     BiquadFilter *hs_[2];
     EnvFollower *ef_[2];
+    ModalBank* modal_;
+    EnvFollower *modalEf_[2];
+    float type_; // 0 = comb, 1 = modal; ramps when switching
 
     float amp_;
     float dryWet_;
@@ -296,7 +453,10 @@ public:
             hs_[i] = BiquadFilter::create(patchState_->sampleRate);
             hs_[i]->setHighShelf(8000.f, -24.f);
             ef_[i] = EnvFollower::create();
+            modalEf_[i] = EnvFollower::create();
         }
+        modal_ = ModalBank::create(patchState_->sampleRate);
+        type_ = patchCtrls_->resonatorType >= 0.5f ? 1.f : 0.f;
 
         amp_ = 1.f;
         range_ = 1.f;
@@ -317,7 +477,9 @@ public:
             BiquadFilter::destroy(notches_[i]);
             BiquadFilter::destroy(hs_[i]);
             EnvFollower::destroy(ef_[i]);
+            EnvFollower::destroy(modalEf_[i]);
         }
+        ModalBank::destroy(modal_);
     }
 
     static Resonator* create(PatchCtrls* patchCtrls, PatchCvs* patchCvs, PatchState* patchState)
@@ -328,6 +490,15 @@ public:
     static void destroy(Resonator* obj)
     {
         delete obj;
+    }
+
+    // Same note as pole 0 (the main comb), so TUNE lands on the same pitch
+    // whichever type is selected.
+    float BaseFreq(float tune)
+    {
+        float semis = Map(Clamp(tune), 0.f, 1.f, -24.f, ranges_[0]);
+
+        return 1000.f / Db2A(semis * -0.5f + 17.667f);
     }
 
     void process(AudioBuffer &input, AudioBuffer &output)
@@ -341,41 +512,84 @@ public:
         SetDissonance(patchCtrls_->resonatorDissonance);
 
         float t = Modulate(patchCtrls_->resonatorTune, patchCtrls_->resonatorTuneModAmount, patchState_->modValue, patchCtrls_->resonatorTuneCvAmount, patchCvs_->resonatorTune, -1.f, 1.f, patchState_->modAttenuverters, patchState_->cvAttenuverters);
-        ParameterInterpolator tuningParam(&oldTuning_, t, size);
 
         float f = Modulate(patchCtrls_->resonatorFeedback, patchCtrls_->resonatorFeedbackModAmount, patchState_->modValue, patchCtrls_->resonatorFeedbackCvAmount, patchCvs_->resonatorFeedback, -1.f, 1.f, patchState_->modAttenuverters, patchState_->cvAttenuverters);
         SetFeedback(f);
 
+        // Ramp towards the selected type so that switching doesn't click.
+        // Only the type(s) that can be heard are computed; one that is coming
+        // back is cleared first so it doesn't replay stale audio.
+        float typeTarget = patchCtrls_->resonatorType >= 0.5f ? 1.f : 0.f;
+        if (typeTarget == 1.f && type_ == 0.f)
+        {
+            modal_->Clear();
+        }
+        else if (typeTarget == 0.f && type_ == 1.f)
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                poles_[i]->Clear();
+            }
+        }
+        bool runComb = type_ < 1.f || typeTarget < 1.f;
+        bool runModal = type_ > 0.f || typeTarget > 0.f;
+        if (runModal)
+        {
+            modal_->Set(BaseFreq(t), Clamp(f), patchCtrls_->resonatorDissonance);
+        }
+
+        ParameterInterpolator tuningParam(&oldTuning_, t, size);
+
         for (size_t i = 0; i < size; i++)
         {
-            SetTune(tuningParam.Next());
+            if (type_ != typeTarget)
+            {
+                type_ = typeTarget > type_ ? Min(type_ + kFamilyFadeInc, 1.f) : Max(type_ - kFamilyFadeInc, 0.f);
+            }
 
             float lIn = Clamp(leftIn[i], -3.f, 3.f);
             float rIn = Clamp(rightIn[i], -3.f, 3.f);
 
-            float left = poles_[1]->Process(lIn, LEFT_CHANNEL);
-            float right = poles_[2]->Process(rIn, RIGHT_CHANNEL);
+            float tune = tuningParam.Next();
+            float oLeft = 0, oRight = 0;
+            if (runComb)
+            {
+                SetTune(tune);
 
-            float oLeft = left * 0.75f + right * 0.25f;
-            float oRight = left * 0.25f + right * 0.75f;
+                float left = poles_[1]->Process(lIn, LEFT_CHANNEL);
+                float right = poles_[2]->Process(rIn, RIGHT_CHANNEL);
 
-            left = 0;
-            right = 0;
-            poles_[0]->Process(lIn, rIn, left, right);
-            oLeft += left;
-            oRight += right;
+                oLeft = left * 0.75f + right * 0.25f;
+                oRight = left * 0.25f + right * 0.75f;
 
-            oLeft *= 1.f - ef_[LEFT_CHANNEL]->process(oLeft);
-            oRight *= 1.f - ef_[RIGHT_CHANNEL]->process(oRight);
+                left = 0;
+                right = 0;
+                poles_[0]->Process(lIn, rIn, left, right);
+                oLeft += left;
+                oRight += right;
 
-            oLeft *= amp_;
-            oRight *= amp_;
+                oLeft *= 1.f - ef_[LEFT_CHANNEL]->process(oLeft);
+                oRight *= 1.f - ef_[RIGHT_CHANNEL]->process(oRight);
 
-            oLeft = notches_[LEFT_CHANNEL]->process(oLeft);
-            oRight = notches_[RIGHT_CHANNEL]->process(oRight);
+                oLeft *= amp_;
+                oRight *= amp_;
 
-            oLeft = hs_[LEFT_CHANNEL]->process(oLeft);
-            oRight = hs_[RIGHT_CHANNEL]->process(oRight);
+                oLeft = notches_[LEFT_CHANNEL]->process(oLeft);
+                oRight = notches_[RIGHT_CHANNEL]->process(oRight);
+
+                oLeft = hs_[LEFT_CHANNEL]->process(oLeft);
+                oRight = hs_[RIGHT_CHANNEL]->process(oRight);
+            }
+
+            if (runModal)
+            {
+                float mLeft = modal_->Process(lIn, LEFT_CHANNEL);
+                float mRight = modal_->Process(rIn, RIGHT_CHANNEL);
+                mLeft *= 1.f - modalEf_[LEFT_CHANNEL]->process(mLeft);
+                mRight *= 1.f - modalEf_[RIGHT_CHANNEL]->process(mRight);
+                oLeft = LinearCrossFade(oLeft, mLeft, type_);
+                oRight = LinearCrossFade(oRight, mRight, type_);
+            }
 
             leftOut[i] = CheapEqualPowerCrossFade(lIn, oLeft * kResoMakeupGain, patchCtrls_->resonatorVol, 1.4f);
             rightOut[i] = CheapEqualPowerCrossFade(rIn, oRight * kResoMakeupGain, patchCtrls_->resonatorVol, 1.4f);
