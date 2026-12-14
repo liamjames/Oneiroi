@@ -133,12 +133,17 @@ public:
     void SetSZ(float size)
     {
         size_ = size;
+        // Keep every delay inside its line: read() also touches index + 1, so
+        // the longest usable delay is kAmbienceBufferSize - 2. Without this the
+        // loop delay at maximum size (~49,760 samples) overruns the 48,000
+        // sample line, wraps to a ~1,760 sample delay and reads out of bounds
+        // for part of each cycle.
         for (size_t i = 0; i < kAmbienceNofDiffusers - 1; i++)
         {
-            newDelayTimes_[i] = M2D(size + 2.f * (i + 1));
+            newDelayTimes_[i] = Min(M2D(size + 2.f * (i + 1)), kAmbienceBufferSize - 2);
         }
 
-        newDelayTimes_[kAmbienceNofDiffusers - 1] = M2D(size - 7.f);
+        newDelayTimes_[kAmbienceNofDiffusers - 1] = Min(M2D(size - 7.f), kAmbienceBufferSize - 2);
         SetRT(time_);
         needsUpdate_ = true;
     }

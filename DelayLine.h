@@ -46,7 +46,9 @@ public:
     inline float readAt(int index)
     {
         int i = writeIndex_ - index - 1;
-        if (i < 0)
+        // Wrap until in range, so a delay of size_ or more can never index
+        // before the start of the buffer.
+        while (i < 0)
         {
             i += size_;
         }
