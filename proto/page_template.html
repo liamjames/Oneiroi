@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Oneiroi filter and resonator options</title>
+<meta name="claude:search" content="A listening page comparing audio renders of the Oneiroi synth module's current filter and resonator against prototype alternatives: ladder, formant, notch and peak filters, a modal resonator and sympathetic strings. Each comparison plays the same input through every variant, level-matched, with a spectrogram and instant switching at the same playback position, like an A/B shootout.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f1ff,#120f24);--band:light-dark(#2a1f5c,#1d1740);--ink:light-dark(#18142e,#ece8ff);--soft:light-dark(#5b5578,#a9a2cc);--card:light-dark(#ffffff,#1b1735);--line:light-dark(#dcd5f5,#2e2856);--acc:#ff6b5a;--lil:#b9a6ff}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:Unbounded,Inter,sans-serif;font-weight:600;line-height:1.08;margin:0}
+h1{font-size:clamp(30px,5vw,48px)}h2{font-size:clamp(22px,3vw,30px);margin-top:8px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+header{background:var(--band);color:#f1edff;padding:40px 0 34px}
+header p{max-width:70ch;color:#cfc6f5}
+.picks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:14px;margin-top:22px}
+.pick{background:#ffffff10;border-radius:12px;padding:14px 16px}
+.pick b{display:block;color:#fff;font-size:17px}.pick span{color:#cfc6f5;font-size:14px}
+.pick em{font-style:normal;color:var(--acc);font-weight:600}
+nav{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;gap:18px;overflow-x:auto;padding-block:10px;white-space:nowrap}
+nav a{color:var(--ink);text-decoration:none;font-weight:600;font-size:15px}
+section{padding:34px 0 8px}
+section>.wrap>p{max-width:72ch;color:var(--soft)}
+.grp{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:18px 0}
+.gh{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.gh h3{margin:0;font-size:17px}
+.gh small{color:var(--soft)}
+.ctl{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+button{font:inherit;cursor:pointer;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--ink);min-height:44px;padding:0 14px}
+button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.play{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600;min-width:92px}
+.vars{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr));gap:10px;margin-top:14px}
+.v{text-align:left;padding:8px;display:block;min-height:0}
+.v img{display:block;width:100%;height:64px;object-fit:cover;border-radius:6px;background:#000}
+.v .n{display:flex;justify-content:space-between;gap:8px;margin-top:6px;font-weight:600;font-size:15px}
+.v .m{color:var(--soft);font-size:13px}
+.v[aria-pressed=true]{border-color:var(--acc);box-shadow:0 0 0 2px var(--acc)}
+.tag{font-size:12px;font-weight:600;color:var(--band);background:var(--lil);border-radius:6px;padding:1px 6px}
+.bar{height:6px;background:var(--line);border-radius:3px;margin-top:12px;cursor:pointer}
+.bar i{display:block;height:100%;width:0;background:var(--acc);border-radius:3px}
+table{border-collapse:collapse;width:100%;margin:10px 0 18px;font-size:15px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--soft);font-weight:600}
+.note{color:var(--soft);font-size:14px;max-width:72ch}
+footer{padding:30px 0 50px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal}.stack td:empty{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head><body>
+<header><div class="wrap">
+<h1>Pick one filter family and one resonator to add to Oneiroi</h1>
+<p>Every clip below runs the real Oneiroi filter, resonator, echo and ambience code on a computer, with the prototypes in the same chain. Each comparison plays the same input through every variant, level-matched to the same loudness. Click a variant while it plays to switch at the same moment.</p>
+<div class="picks">
+<div class="pick"><b>Ladder filter</b><span>Fat 4-pole, saturating, self-oscillates at the top of RESONANCE. Mode knob gives LP24, LP12, BP and HP24. <em>About 3x the SVF's CPU, no extra memory.</em></span></div>
+<div class="pick"><b>Formant filter</b><span>Three bandpasses morphing U, O, A, E, I along CUTOFF. Mode knob shifts formant size. <em>About 2x the SVF, no extra memory.</em></span></div>
+<div class="pick"><b>Modal resonator</b><span>12 tuned modes. DISSONANCE morphs harmonic to stiff string to bell bar. <em>Less CPU than the current resonator, no delay memory.</em></span></div>
+<div class="pick"><b>Sympathetic strings</b><span>Six strings tuned to a chord on the TUNE note. DISSONANCE picks the chord. <em>Less CPU, same memory as the current one.</em></span></div>
+</div>
+<p style="font-size:14px">Notch and peak are also here as cheap extra modes for the existing SVF.</p>
+</div></header>
+<nav><div class="wrap scroll"><a href="#filters">Filters</a><a href="#resonators">Resonators</a><a href="#chains">Whole chain</a><a href="#inputs">Dry inputs</a><a href="#controls">Live switching and cost</a></div></nav>
+<section id="filters"><div class="wrap"><h2>Filters</h2><p>Filter volume fully wet, nothing else in the chain. Cutoff and resonance are the same knob values for every variant; the formant filter reads CUTOFF as vowel position.</p><div id="g-filters"></div></div></section>
+<section id="resonators"><div class="wrap"><h2>Resonators</h2><p>Resonator volume at 0.8, nothing else in the chain. Tune, feedback and dissonance are the same knob values for every variant.</p><div id="g-resonators"></div></div></section>
+<section id="chains"><div class="wrap"><h2>Whole chain</h2><p>Filter in position 1, then resonator at 0.6, echo and ambience on, through the output stage. This is the closest to how a pairing would sound on the module.</p><div id="g-chains"></div></div></section>
+<section id="inputs"><div class="wrap"><h2>Dry inputs</h2><p>The synthesised source material, at the same loudness, for reference.</p><div id="g-inputs"></div></div></section>
+<section id="controls"><div class="wrap"><h2>How switching would work, and what it costs</h2>
+<table class="stack"><thead><tr><th>Option</th><th>Switch on the panel</th><th>CPU vs current block</th><th>Extra memory</th></tr></thead><tbody id="cost"></tbody></table>
+<p class="note">CPU figures are measured on the host build, per sample, averaged over the renders above. They are only good for ratios; the Cortex-M7 will differ, so I'll re-measure on the module before committing to anything. The current resonator measures high on the host partly because it recomputes its tuning every sample. If both a new filter family and the current one exist at once (needed for click-free live switching), their memory adds together; all four options together add well under 100 KB against about 1 MB of free SDRAM.</p>
+<p class="note">Levels: renders are loudness-matched so you hear character, not volume. Before level matching, the prototypes landed within about 5 dB of the current blocks on most settings (the modal resonator runs up to 6 dB hotter on drums); I'll trim that during integration.</p>
+</div></section>
+<footer><div class="wrap note">Source material is synthesised (drum pattern, saw arpeggio, pad chord), not recordings. Send any audio you'd rather hear it on and I'll re-render the same set.</div></footer>
+<script>
+{
+const M = __MANIFEST__;
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const players = [];
+function group(g, root, kind) {
+  const el = document.createElement('div'); el.className = 'grp';
+  el.innerHTML = `<div class="gh"><div><h3>${esc(g.label)}</h3><small>Input: ${esc(g.input)}</small></div><div class="ctl"><button class="play" type="button">Play</button></div></div>
+  <div class="vars">${g.variants.map((v, i) => `<button type="button" class="v" aria-pressed="${i === 0}" data-i="${i}"><img alt="Spectrogram of ${esc(v.label)}" loading="lazy" src="${esc(v.file.replace('.mp3', '.png'))}"><span class="n"><span>${i + 1}. ${esc(v.label)}</span>${v.current ? '<span class="tag">current</span>' : ''}</span></button>`).join('')}</div>
+  <div class="bar" role="slider" aria-label="Playback position" tabindex="0"><i></i></div>`;
+  root.appendChild(el);
+  const audio = new Audio(); audio.preload = 'none'; let cur = 0; audio.src = g.variants[0].file;
+  const btn = el.querySelector('.play'), bar = el.querySelector('.bar'), fill = bar.querySelector('i');
+  const p = { audio, stop() { audio.pause(); btn.textContent = 'Play'; } };
+  players.push(p);
+  btn.addEventListener('click', () => {
+    if (audio.paused) { players.forEach(o => o !== p && o.stop()); audio.play().then(() => btn.textContent = 'Pause').catch(() => btn.textContent = 'Tap again'); }
+    else p.stop();
+  });
+  el.querySelectorAll('.v').forEach(b => b.addEventListener('click', () => {
+    const i = +b.dataset.i; if (i === cur) return;
+    const t = audio.currentTime, playing = !audio.paused; cur = i;
+    el.querySelectorAll('.v').forEach(x => x.setAttribute('aria-pressed', x === b));
+    audio.src = g.variants[i].file;
+    const go = () => { audio.currentTime = t; if (playing) { players.forEach(o => o !== p && o.stop()); audio.play().catch(() => {}); btn.textContent = 'Pause'; } };
+    audio.addEventListener('loadedmetadata', go, { once: true }); audio.load();
+  }));
+  audio.addEventListener('timeupdate', () => { fill.style.width = (audio.duration ? audio.currentTime / audio.duration * 100 : 0) + '%'; });
+  audio.addEventListener('ended', () => { btn.textContent = 'Play'; });
+  bar.addEventListener('click', e => { const r = bar.getBoundingClientRect(); if (audio.duration) audio.currentTime = (e.clientX - r.left) / r.width * audio.duration; });
+  el.addEventListener('keydown', e => { const n = +e.key; if (n >= 1 && n <= g.variants.length) el.querySelectorAll('.v')[n - 1].click(); });
+}
+M.filters.forEach(g => group(g, document.getElementById('g-filters')));
+M.resonators.forEach(g => group(g, document.getElementById('g-resonators')));
+M.chains.forEach(g => group(g, document.getElementById('g-chains')));
+group({ label: 'Source material', input: 'loop, drums, arpeggio, pad', variants: M.inputs.map(x => ({ label: x.id, file: x.file })) }, document.getElementById('g-inputs'));
+const avg = id => { const a = []; [...M.filters, ...M.resonators].forEach(g => g.variants.forEach(v => { if (v.id === id) a.push(v.filter_ns_per_sample > 0 && g.id.startsWith('f') ? v.filter_ns_per_sample : v.reso_ns_per_sample); })); return a.reduce((s, x) => s + x, 0) / a.length; };
+const rows = [
+  ['Ladder filter', 'MOD layer + tap RECORD steps the filter family (SVF, ladder, formant); mode knob keeps its 4 slots per family', avg('ladder-lp24') / avg('svf-lp'), 'none'],
+  ['Formant filter', 'Same family toggle', avg('formant') / avg('svf-lp'), 'none'],
+  ['SVF notch and peak', 'Two more slots in the SVF family (mode knob range split 6 ways, or replace BP/HP when SHIFT is held)', avg('svf-notch') / avg('svf-lp'), 'none'],
+  ['Modal resonator', 'SHIFT + FEEDBACK button steps resonator type (comb, modal, strings)', avg('modal') / avg('ks'), 'none (about 1 KB of state)'],
+  ['Sympathetic strings', 'Same resonator toggle', avg('strings') / avg('ks'), '57.6 KB of delay lines'],
+];
+document.getElementById('cost').innerHTML = rows.map(r => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td><td>${r[2].toFixed(1)}x</td><td>${esc(r[3])}</td></tr>`).join('');
+}
+</script>
+</body></html>
